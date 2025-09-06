@@ -4,33 +4,50 @@ const express = require("express");
 const cors = require("cors");
 const dotenv = require("dotenv");
 const { GoogleGenerativeAI } = require("@google/generative-ai");
+const memoryService = require("./memoryService"); // <-- add this
 
-// Load env variables early
 dotenv.config();
 console.log("GEMINI_API_KEY:", process.env.GEMINI_API_KEY);
-
 
 const app = express();
 app.use(cors());
 app.use(express.json());
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
 
 app.post("/api/chat", async (req, res) => {
   try {
-    const { message } = req.body;
+    const { message, userId = "default-user" } = req.body;
 
     if (!message) {
       return res.status(400).json({ error: "Message is required" });
     }
 
-    // Use structured input for Gemini
+    // Retrieve memories first (no change here)
+    const memories = await memoryService.retrieveMemory(userId, message, 5);
+
+    // Build prompt using memories
+    const prompt = `
+You are a friendly assistant.
+Relevant past facts about the user:
+${memories.join("\n")}
+
+Current conversation:
+User: ${message}
+Assistant:
+`;
+
+    const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
+
+    // Generate content with the prompt
     const result = await model.generateContent({
-      contents: [{ role: "user", parts: [{ text: message }] }]
+      contents: [{ role: "user", parts: [{ text: prompt }] }],
     });
 
     const aiResponse = result.response.text();
+
+    // Store the message for memory
+    await memoryService.storeMemory(userId, message);
 
     res.json({ message: aiResponse });
   } catch (error) {
